@@ -63,6 +63,10 @@ assets/fonts/         Golos Text + JetBrains Mono (woff2, OFL) и тексты �
 node --test tests/
 ```
 
+## Стили
+
+Библиотеки стилей или CSS-фреймворки не используются: вся тема — чистый CSS в `styles.css`. Шрифты Golos Text и JetBrains Mono лежат локально в `assets/fonts/` и подключены через `@font-face`.
+
 ## Лицензии
 
 Шрифты распространяются по SIL Open Font License — см. `assets/fonts/OFL-GolosText.txt` и `assets/fonts/OFL-JetBrainsMono.txt`.
