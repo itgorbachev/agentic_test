@@ -185,6 +185,7 @@ export default function App() {
   const [pending, setPending] = useState(false);
   const [starting, setStarting] = useState(false);
   const [inspectorId, setInspectorId] = useState(null);
+  const [dismissedKey, setDismissedKey] = useState(null);
   const activeTask = useRef(false);
 
   useEffect(() => {
@@ -229,10 +230,13 @@ export default function App() {
 
   const current = useMemo(() => run || idleRun(pipeline), [run, pipeline]);
   const active = current.status === 'running' || current.status === 'waiting' || starting;
+  const hitlEvents = current.events.filter((e) => e.kind === 'hitl').length;
+  const popupKey = current.waiting ? `${current.id}:${current.waiting.nodeId}:${hitlEvents}` : 'none';
+  const popupOpen = Boolean(current.waiting) && dismissedKey !== popupKey;
 
   useEffect(() => {
-    document.body.classList.toggle('hitl-active', current.status === 'waiting');
-  }, [current.status]);
+    document.body.classList.toggle('hitl-active', current.status === 'waiting' && popupOpen);
+  }, [current.status, popupOpen]);
 
   useEffect(() => {
     document.body.classList.toggle('inspector-open', Boolean(inspectorId));
@@ -250,6 +254,7 @@ export default function App() {
       if (!r.ok) throw new Error(errorText(data, `start ${r.status}`));
       setRun(data);
       setInspectorId(null);
+      setDismissedKey(null);
     } catch (e) {
       setInputError(String(e.message || e));
     } finally {
@@ -266,6 +271,7 @@ export default function App() {
       if (r.ok) {
         setRun(null);
         setInspectorId(null);
+        setDismissedKey(null);
         setInputError('');
       }
     } finally {
@@ -328,8 +334,6 @@ export default function App() {
   const inspectorNode = inspectorId ? pipeline.nodes.find((n) => n.id === inspectorId) : null;
   const runLabel = RUN_LABEL[current.status] || 'ЗАПУСТИТЬ';
   const startDisabled = active || current.status === 'running' || current.status === 'waiting';
-  const hitlEvents = current.events.filter((e) => e.kind === 'hitl').length;
-  const popupKey = current.waiting ? `${current.id}:${current.waiting.nodeId}:${hitlEvents}` : 'none';
 
   return (
     <>
@@ -410,14 +414,25 @@ export default function App() {
 
       <Inspector node={inspectorNode} run={current} onClose={() => setInspectorId(null)} />
 
-      {current.waiting ? (
+      {current.waiting && popupOpen ? (
         <Popup
           key={popupKey}
           popup={current.waiting}
           onSubmit={submitInput}
+          onClose={() => setDismissedKey(popupKey)}
           pending={pending}
           error={inputError}
         />
+      ) : null}
+
+      {current.waiting && !popupOpen ? (
+        <button
+          type="button"
+          className="btn btn-primary popup-reopen"
+          onClick={() => setDismissedKey(null)}
+        >
+          ВЕРНУТЬСЯ К ОКНУ ОТВЕТА
+        </button>
       ) : null}
 
       {bootError ? <p className="popup-error boot-error">{bootError}</p> : null}

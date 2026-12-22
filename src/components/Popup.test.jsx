@@ -14,7 +14,8 @@ const intentPopup = {
 describe('Popup', () => {
   it('renders intent popup and submits free text', () => {
     const onSubmit = vi.fn();
-    render(<Popup popup={intentPopup} onSubmit={onSubmit} />);
+    const onClose = vi.fn();
+    render(<Popup popup={intentPopup} onSubmit={onSubmit} onClose={onClose} />);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     const button = screen.getByRole('button', { name: /ПЕРЕДАТЬ INTENT/ });
     expect(button).toBeDisabled();
@@ -22,6 +23,13 @@ describe('Popup', () => {
     expect(button).not.toBeDisabled();
     fireEvent.click(button);
     expect(onSubmit).toHaveBeenCalledWith({ action: 'submit', text: 'Добавить health-check' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть окно' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.click(document.querySelector('.popup-overlay'));
+    expect(onClose).toHaveBeenCalledTimes(3);
   });
 
   it('renders grill questions and answer actions', () => {

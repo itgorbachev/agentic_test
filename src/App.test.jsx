@@ -89,5 +89,11 @@ describe('App', () => {
 
     fireEvent.click(screen.getByText('БРИФ'));
     await waitFor(() => expect(screen.getByText('Ввод intent')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть окно' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const reopen = screen.getByRole('button', { name: 'ВЕРНУТЬСЯ К ОКНУ ОТВЕТА' });
+    fireEvent.click(reopen);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });

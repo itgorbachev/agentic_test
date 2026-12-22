@@ -6,7 +6,7 @@ const STYLE_CLASS = {
   danger: 'btn-danger',
 };
 
-export function Popup({ popup, onSubmit, pending = false, error = '' }) {
+export function Popup({ popup, onSubmit, onClose, pending = false, error = '' }) {
   const [text, setText] = useState('');
   const input = popup.input;
   const actions = popup.actions || [];
@@ -18,6 +18,13 @@ export function Popup({ popup, onSubmit, pending = false, error = '' }) {
 
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (onClose) {
+          e.preventDefault();
+          onClose();
+        }
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = e.target?.tagName;
       if (tag === 'TEXTAREA' || tag === 'INPUT') return;
@@ -29,16 +36,30 @@ export function Popup({ popup, onSubmit, pending = false, error = '' }) {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [actions, disabled, onSubmit, text]);
+  }, [actions, disabled, onClose, onSubmit, text]);
 
   return (
-    <div className="popup-overlay">
+    <div
+      className="popup-overlay"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose) onClose();
+      }}
+    >
       <section
         className={`popup popup--${popup.type || 'approval'}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="popup-title"
       >
+        <button
+          type="button"
+          className="popup-close"
+          aria-label="Закрыть окно"
+          title="Закрыть (Esc)"
+          onClick={onClose}
+        >
+          ✕
+        </button>
         <div className="popup-head">
           <span className="popup-kicker">{popup.kicker}</span>
           <span className="popup-wait">ОЖИДАНИЕ ОТВЕТА</span>
