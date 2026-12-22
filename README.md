@@ -1,68 +1,124 @@
 # SDLC//GRAPH
 
-Демо SDLC-конвейера с HITL (human-in-the-loop). Весь интерфейс — это сам граф пайплайна: ничего лишнего, монохром, тёмная тема, без фреймворков и зависимостей.
+Рабочий MVP SDLC-конвейера: React-консоль и Python-backend на LangGraph, который ведёт изменение от свободного intent до синхронизации и архивации OpenSpec change. Визуальный язык прежний: тёмный монохромный граф, HUD, инспектор узлов и лента событий.
 
-Ноль зависимостей: ванильные ES-модули, SVG и Node только для локального сервера и тестов.
+## Что умеет
 
-## Что показывает
-
-- **Агентные этапы** (круглые узлы): БРИФ → СПЕКА → ДИЗАЙН → СБОРКА → РЕВЬЮ ∥ ТЕСТЫ → ДЕПЛОЙ → НАБЛЮДЕНИЕ.
-- **HITL-гейты** (квадратные узлы H1, H2): конвейер останавливается и ждёт решения человека — «согласовать», «на доработку», «отклонить». Пока ждём, активна пауза, работает таймер ожидания и нижний док с контекстом и кнопками.
-- **Параллельные ветки**: после СБОРКИ РЕВЬЮ и ТЕСТЫ идут одновременно и сходятся на релизном гейте.
-- **Циклы доработки**: первый прогон ТЕСТОВ падает → возврат на СБОРКУ (итерация +1, бейдж `×2` на узле); «на доработку» на H1 возвращает на СПЕКУ, на H2 — на СБОРКУ.
-- **Обратная связь**: после завершения «НОВЫЙ ЦИКЛ» зажигает ребро НАБЛЮДЕНИЕ → БРИФ и запускает следующий цикл.
-- **Инспектор узла**: клик по узлу — описание, вход/выход, владелец и журнал событий именно этого узла.
-- **Лента событий** внизу слева, статус/цикл/итерация/время — справа сверху.
-
-Вся визуализация, движок и решения строятся из одного описания графа — `src/pipeline.js`. Ручных координат в разметке нет.
-
-## Запуск
-
-```bash
-node scripts/serve.mjs 8080
-# http://localhost:8080
+```text
+01 БРИФ (попап intent)
+  → 02 ДОПРОС (агент + скиллы grill-me/grilling)
+  → H1 ОТВЕТЫ (попап ответов, цикл раундов)
+  → 03 СПЕКА (PRD из intent и ответов)
+  → H2 ГЕЙТ PRD (подтвердить / доработка / отклонить)
+  → 04 ДИЗАЙН (OpenSpec propose: proposal, delta specs, design, tasks)
+  → H3 ГЕЙТ CHANGES (подтвердить / доработка / отклонить)
+  → 05 СБОРКА (OpenSpec apply)
+  → 06 РЕВЬЮ ∥ 07 ТЕСТЫ
+       fail → возврат в СБОРКУ
+       pass → 08 ИТОГ: summaries/<change>.md
+  → H4 SYNC + ARCHIVE (вопрос: подтверждаете sync и archive?)
+  → 09 АРХИВ (openspec archive: sync основной спеки + перенос change в archive)
 ```
 
-Или через `npm start`. В Docker-контуре:
+- **LangGraph**: граф собирается из `config/pipeline.yaml` (узлы, рёбра, условия, тулы, обработчики, промпты, layout). HITL-гейты используют `interrupt()`/`Command(resume=...)` и `MemorySaver`.
+- **OpenSpec**: change создаётся, валидируется, синхронизируется и архивируется CLI OpenSpec; артефакты строго в `openspec/changes/<change>/` (`proposal.md`, `specs/**/spec.md`, `design.md`, `tasks.md`), основные спеки — `openspec/specs/`.
+- **Агент-агностичность**: `AgentPort`; live-адаптер — OpenCode CLI (`opencode run --standalone --format json --auto`), в тестах — fake-агент. Остальные порты: OpenSpec CLI, shell, workspace, trace.
+- **Попапы**: intent (свободный ввод), вопросы grill-me + ответы, подтверждение PRD, подтверждение changes, финальное подтверждение sync + archive с показом summary.
+- **Трассировка**: события UI и JSONL-файл `runs/<run_id>.jsonl` (старт/ожидание/завершение/ошибка нод, решения, сборка, summary, архив). В Docker-контейнере `runs/` монтируется из workspace (`SDLC_TRACE_DIR`).
+
+## Запуск в Docker-контуре
+
+Из `~/agent-docker`:
 
 ```bash
-docker compose exec -d opencode node /workspace/agentic_test/scripts/serve.mjs 8080
+./up.sh
 ```
 
-## Управление
+Консоль: **http://localhost:8080** (backend и собранный React-фронтенд стартуют автоматически). OpenCode UI — http://localhost:4096, веб-терминал — http://localhost:7681.
 
-| Действие | Как |
+Внутри контейнера установлены Python venv `/opt/sdlc-venv`, OpenSpec CLI и зависимости фронтенда; исходники проекта примонтированы из `~/agent-docker/workspace/agentic_test`.
+
+## Локальная разработка
+
+Нужны Node.js 26+, Python 3.11+.
+
+```bash
+npm ci
+npm run build                 # собрать dist/
+python3.12 -m venv .venv && . .venv/bin/activate
+pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+# backend (отдаёт dist/ и API на 8080)
+PYTHONPATH=backend uvicorn sdlc.presentation.server:app --port 8080
+
+# или frontend dev-сервер с proxy /api → 8080
+npm run dev
+```
+
+Тесты:
+
+```bash
+python -m pytest              # backend: unit, config, graph, adapters, API, E2E с реальным OpenSpec CLI
+npm test                      # React: Popup, App, layout (Vitest)
+npm run build
+npm run test:all              # frontend + backend
+```
+
+Для E2E-теста backend нужен локальный OpenSpec CLI (`node_modules/.bin/openspec` устанавливается через `npm ci`). Адаптер OpenSpec сам находит `node_modules/.bin/openspec`, `openspec` в PATH или `OPENSPEC_BIN`.
+
+## Конфигурация и расширение
+
+`config/pipeline.yaml` — единственный источник графа:
+
+- `entry` — стартовая нода;
+- `tools` — алиасы инструментов `{alias: {kind, provider}}`; ноды ссылаются на алиасы в `tools`;
+- `nodes` — `id`, `handler`, `tools`, `params` и опционально `ui` (метаданные для графа: код, заголовок, col/row, summary, input/output);
+- `edges` — `from/to`, `when` (условие по outcome ноды), `kind`, `label`, `route` для ортогональных трасс;
+- `runtime` — `max_grill_rounds`, `test_command`, `agent_timeout`. `SDLC_TEST_COMMAND` переопределяет команду тестов, `SDLC_MAX_GRILL_ROUNDS` — лимит раундов.
+
+Что даёт лёгкое обновление:
+
+- **Замена инструмента**: поменяйте алиас в `nodes[].tools` или реализацию инструмента/провайдера для алиаса — граф и обработчики не меняются. Обработчик берёт инструмент по `kind` среди разрешённых ноде алиасов.
+- **Новая нода со своим инструментом**: добавьте запись в `tools` (свой `kind`), зарегистрируйте handler в `StepRegistry` (`backend/sdlc/application/handlers.py::default_registry`) или используйте существующий handler, добавьте ноду и рёбра в YAML. `build_graph` сам компилирует fan-out, join по нескольким входящим, условные переходы и `END`; UI получает новую ноду из `/api/pipeline`.
+- **Промпты/скиллы**: `params.prompt`, `params.skills` (вендорены в `skills/`), шаблоны `{{key}}` подставляются из state/runtime. Для OpenCode-агента скиллы добавляются в промпт, поэтому проект не зависит от хостовых `~/.agents/skills`.
+- **Наблюдаемость**: каждая нода обёрнута в trace (`start`, `complete`, `error`), HITL — `hitl`, решения — `decision`. События пишутся в `runs/<run_id>.jsonl` и отдаются в UI.
+
+### Backend (clean architecture)
+
+```text
+backend/sdlc/domain/          AgentRequest/Result, ShellResult, порты
+backend/sdlc/application/     config, graph builder, handlers, run_manager, service, bootstrap
+backend/sdlc/infrastructure/  OpenCodeAgent, OpenSpecCli, LocalShell, FileSystemWorkspace, JsonlTraceSink
+backend/sdlc/presentation/    FastAPI API + static React build
+backend/tests/                TDD-тесты: config, dynamic graph, adapters, API, full E2E
+```
+
+API:
+
+| Метод | Назначение |
 |---|---|
-| Запустить / новый цикл | `SPACE` или кнопка «ЗАПУСТИТЬ» |
-| Согласовать на HITL-гейте | `A` или кнопка «СОГЛАСОВАТЬ» |
-| Вернуть на доработку | `R` или кнопка «НА ДОРАБОТКУ» |
-| Отклонить выпуск (H2) | `X` или кнопка «ОТКЛОНИТЬ» |
-| Детали узла | клик по узлу (или `Enter`/`Space` на фокусе) |
-| Закрыть инспектор | `Esc` или клик по фону |
-| Сбросить | кнопка `↺` |
+| `GET /api/pipeline` | конфигурация графа для UI |
+| `GET /api/state` | состояние текущего запуска (или `null`) |
+| `POST /api/runs` | запустить новый прогон |
+| `POST /api/runs/{id}/input` | ответ из попапа: `{action, text}` |
+| `POST /api/reset` | сбросить текущий запуск в UI |
+| `GET /api/runs/{id}` | снимок конкретного запуска |
 
-Демо-сценарий детерминирован: ревью всегда зелёное, тесты падают на первом прогоне и проходят после доработки.
+## Frontend
 
-## Архитектура
+`src/App.jsx` + `src/components/Graph.jsx` + `src/components/Popup.jsx`; геометрия графа — `src/layout.js`, стили — `styles.css` (без CSS-фреймворков). Управление: `SPACE` — запуск, `A`/`R`/`X` в попапах подтверждения (когда фокус не в поле ввода), клик по узлу — инспектор, `Esc` — закрыть инспектор. Ответы и intent вводятся в текстовых полях попапов.
 
-```
-index.html            разметка HUD, сцены и дока
-styles.css            монохромная тема, шрифты, анимации
-src/pipeline.js       граф: узлы, рёбра, условия, HITL-решения, маршруты, демо-исходы
-src/engine.js         чистый автомат состояний: тики, параллельные ветки, join, rework, HITL, циклы
-src/layout.js         геометрия графа: координаты, кривые Безье и ортогональные трассы, стрелки, подписи
-src/app.js            рендер SVG, rAF-цикл, HUD, HITL-док, инспектор, клавиатура
-scripts/serve.mjs     статический сервер без зависимостей
-tests/engine.test.mjs 12 тестов на node:test
-assets/fonts/         Golos Text + JetBrains Mono (woff2, OFL) и тексты лицензий
-```
+## OpenSpec
 
-Движок не знает про DOM: `createState / start / tick / decide / reset` возвращают новые снимки состояния. Поэтому сценарии покрыты тестами:
+Планировочный change этого MVP лежит в `openspec/changes/add-langgraph-react-sdlc-pipeline/` (proposal, delta specs `sdlc-pipeline`/`sdlc-console`, design, tasks). Проверка:
 
 ```bash
-node --test tests/
+npx openspec validate add-langgraph-react-sdlc-pipeline --json
+npx openspec list --json
 ```
 
-## Лицензии
+Скиллы `grill-me`, `grilling`, `openspec`, `openspec-propose`, `openspec-apply-change`, `openspec-archive-change` лежат в `skills/` (OFL/лицензии исходных скиллов сохранены в их файлах).
 
-Шрифты распространяются по SIL Open Font License — см. `assets/fonts/OFL-GolosText.txt` и `assets/fonts/OFL-JetBrainsMono.txt`.
+## Шрифты
+
+Golos Text и JetBrains Mono распространяются по SIL Open Font License — см. `assets/fonts/OFL-GolosText.txt` и `assets/fonts/OFL-JetBrainsMono.txt`.
