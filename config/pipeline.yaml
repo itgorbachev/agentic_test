@@ -1,0 +1,427 @@
+# SDLC//GRAPH pipeline configuration.
+
+entry: intake
+
+meta:
+  name: 'SDLC//GRAPH'
+  tagline: 'LANGGRAPH · OPENSPEC · HUMAN-IN-THE-LOOP'
+
+layout:
+  width: 1880
+  height: 900
+  center_y: 450
+  margin_x: 104
+  col_gap: 148
+  row_gap: 168
+
+runtime:
+  max_grill_rounds: 3
+  test_command: 'python -m pytest'
+  agent_timeout: 600
+
+tools:
+  agent: { kind: agent, provider: opencode }
+  shell: { kind: shell, provider: local }
+  openspec: { kind: openspec, provider: cli }
+  workspace: { kind: workspace, provider: filesystem }
+
+nodes:
+  - id: intake
+    handler: human_intent
+    tools: []
+    params:
+      popup:
+        type: intent
+        kicker: '01 · БРИФ'
+        title: 'Опишите intent изменения'
+        description: 'Свободный ввод: что нужно сделать, зачем и какие ограничения важны. Из этого будет собран PRD и OpenSpec change.'
+        input:
+          label: 'INTENT'
+          placeholder: 'Например: добавить health-check endpoint с JSON-ответом и тестом…'
+          required: true
+        actions:
+          - { id: submit, label: 'ПЕРЕДАТЬ INTENT', style: primary, key: 'Enter' }
+    ui:
+      kind: stage
+      code: '01'
+      title: 'БРИФ'
+      en: 'INTAKE'
+      owner: 'ЧЕЛОВЕК · АГЕНТ'
+      col: 0
+      row: 0
+      summary: 'Человек передаёт intent через свободный ввод. Агент фиксирует вводные и запускает доопрос.'
+      input: 'intent'
+      output: 'intent.md context'
+
+  - id: grill
+    handler: grill_questions
+    tools: [agent, workspace]
+    params:
+      skills: [grill-me, grilling]
+      prompt: |
+        Сформируй следующий раунд уточняющих вопросов по intent пользователя.
+
+        Intent:
+        {{intent}}
+
+        История прошлых вопросов и ответов:
+        {{grill_history}}
+
+        Верни строго JSON-объект без markdown-обёртки:
+        {"questions":[{"title":"...","body":"...","recommended":"..."}]}
+        Вопросов 2-4, каждый про решение, которое меняет объём, поведение или приёмку.
+    ui:
+      kind: stage
+      code: '02'
+      title: 'ДОПРОС'
+      en: 'GRILL-ME'
+      owner: 'АГЕНТ'
+      col: 1
+      row: 0
+      duration: 1500
+      summary: 'Доопрос через скилл grill-me: агент строит дерево решений и задаёт вопросы, которые меняют PRD и объём change.'
+      input: 'intent + история ответов'
+      output: 'grill_history'
+      params: { max_grill_rounds: 3 }
+
+  - id: gate-grill
+    handler: human_grill
+    tools: []
+    params:
+      popup:
+        type: grill
+        kicker: 'H1 · ДОПРОС GRILL-ME'
+        title: 'Ответьте на вопросы агента'
+        description: 'Ответы можно писать свободным текстом. Продолжите доопрос или завершите его и переходите к PRD.'
+        input:
+          label: 'ВАШИ ОТВЕТЫ'
+          placeholder: 'Ответы на вопросы (можно по номерам)…'
+          required: false
+        actions:
+          - { id: more, label: 'ОТВЕТИТЬ И ПРОДОЛЖИТЬ', style: outline, key: 'R' }
+          - { id: done, label: 'ДОСТАТОЧНО, К PRD', style: primary, key: 'A' }
+    ui:
+      kind: hitl
+      code: 'H1'
+      title: 'ОТВЕТЫ'
+      en: 'HITL · GRILL'
+      owner: 'ЧЕЛОВЕК'
+      col: 2
+      row: 0
+      summary: 'Человек отвечает на вопросы grill-me. После ответов возможен следующий раунд или переход к PRD.'
+      input: 'вопросы раунда'
+      output: 'ответы человека'
+
+  - id: spec
+    handler: generate_prd
+    tools: [agent, workspace]
+    params:
+      prompt: |
+        Сформируй PRD на основе intent и ответов grill-me.
+        Не придумывай требования, противоречащие ответам. Если был комментарий на доработку — учти его.
+
+        Intent:
+        {{intent}}
+
+        Ответы grill-me:
+        {{grill_history}}
+
+        Предыдущий PRD (если есть):
+        {{prd}}
+
+        Комментарий на доработку:
+        {{prd_feedback}}
+
+        Верни строго JSON-объект без markdown-обёртки:
+        {"title":"Короткое название","slug":"kebab-case-english-slug","markdown":"# PRD\\n\\n## Цель\\n..."}
+        markdown — компактный PRD с целью, требованиями, критериями приёмки и границами MVP.
+    ui:
+      kind: stage
+      code: '03'
+      title: 'СПЕКА'
+      en: 'PRD'
+      owner: 'АГЕНТ'
+      col: 3
+      row: 0
+      duration: 1500
+      summary: 'Агент собирает PRD из intent и ответов grill-me, сохраняет файл и отдаёт человеку на подтверждение.'
+      input: 'intent + grill_history'
+      output: 'docs/prd/<slug>.md'
+
+  - id: gate-prd
+    handler: approval_gate
+    tools: [workspace]
+    params:
+      feedback_key: prd_feedback
+      reject_sets_rejected: true
+      popup:
+        type: approval
+        kicker: 'H2 · PRD ГОТОВ К ПОДТВЕРЖДЕНИЮ'
+        title: 'Подтверждение PRD'
+        description: 'Проверьте PRD, собранный из intent и ответов. Согласование запускает OpenSpec change; доработка возвращает PRD агенту.'
+        chips: ['intent учтён', 'grill-me ответы учтены', 'ручное подтверждение']
+        documents:
+          - label: 'PRD'
+            path: '{{prd_path}}'
+            text: '{{prd}}'
+        input:
+          label: 'КОММЕНТАРИЙ (ДЛЯ ДОРАБОТКИ)'
+          placeholder: 'Что изменить в PRD…'
+          required: false
+        actions:
+          - { id: approve, label: 'СОГЛАСОВАТЬ PRD', style: primary, key: 'A' }
+          - { id: rework, label: 'НА ДОРАБОТКУ', style: outline, key: 'R' }
+          - { id: reject, label: 'ОТКЛОНИТЬ', style: danger, key: 'X' }
+    ui:
+      kind: hitl
+      code: 'H2'
+      title: 'ГЕЙТ PRD'
+      en: 'HITL · PRD'
+      owner: 'ЧЕЛОВЕК'
+      col: 4
+      row: 0
+      summary: 'Ручное подтверждение PRD на основе intent: согласовать, вернуть на доработку или отклонить.'
+      input: 'docs/prd/<slug>.md'
+      output: 'решение человека'
+
+  - id: design
+    handler: openspec_propose
+    tools: [agent, openspec, workspace]
+    params:
+      skills: [openspec, openspec-propose]
+      prompt: |
+        Создай и заполни OpenSpec change "{{change_name}}" строго по OpenSpec workflow.
+        Используй OpenSpec CLI (команды openspec ...), его instructions и шаблоны.
+        Обязательные артефакты: proposal.md, delta specs (specs/<capability>/spec.md),
+        design.md, tasks.md внутри openspec/changes/{{change_name}}/.
+        Не меняй код приложения на этом этапе. Не создавай change заново, если он уже создан.
+        Требования должны описывать проверяемое поведение по intent/PRD, задачи — декомпозицию реализации.
+        Текущий PRD:
+        {{prd}}
+
+        Комментарий на доработку change:
+        {{change_feedback}}
+
+        После записи проверь `openspec validate {{change_name}} --json` и исправь ошибки.
+        В финальном ответе кратко перечисли созданные артефакты.
+    ui:
+      kind: stage
+      code: '04'
+      title: 'ДИЗАЙН'
+      en: 'OPENSPEC'
+      owner: 'АГЕНТ'
+      col: 5
+      row: 0
+      duration: 2000
+      summary: 'Агент создаёт OpenSpec change: proposal, delta specs, design и tasks строго по инструкциям и валидации OpenSpec.'
+      input: 'PRD'
+      output: 'openspec/changes/<change>/'
+
+  - id: gate-change
+    handler: approval_gate
+    tools: [workspace, openspec]
+    params:
+      feedback_key: change_feedback
+      reject_sets_rejected: true
+      popup:
+        type: approval
+        kicker: 'H3 · OPENSPEC CHANGE ГОТОВ К ПОДТВЕРЖДЕНИЮ'
+        title: 'Подтверждение changes'
+        description: 'Проверьте proposal, delta specs, design и tasks. Согласование запускает сборку по change; доработка возвращает change агенту.'
+        chips: ['OpenSpec propose', 'spec-driven', 'ручное подтверждение changes']
+        documents:
+          - label: 'PROPOSAL'
+            path: 'openspec/changes/{{change_name}}/proposal.md'
+          - label: 'DELTA SPECS'
+            path: 'openspec/changes/{{change_name}}/specs/**/*.md'
+          - label: 'DESIGN'
+            path: 'openspec/changes/{{change_name}}/design.md'
+          - label: 'TASKS'
+            path: 'openspec/changes/{{change_name}}/tasks.md'
+        input:
+          label: 'КОММЕНТАРИЙ (ДЛЯ ДОРАБОТКИ)'
+          placeholder: 'Что изменить в proposal/specs/design/tasks…'
+          required: false
+        actions:
+          - { id: approve, label: 'СОГЛАСОВАТЬ CHANGES', style: primary, key: 'A' }
+          - { id: rework, label: 'НА ДОРАБОТКУ', style: outline, key: 'R' }
+          - { id: reject, label: 'ОТКЛОНИТЬ', style: danger, key: 'X' }
+    ui:
+      kind: hitl
+      code: 'H3'
+      title: 'ГЕЙТ CHANGES'
+      en: 'HITL · CHANGES'
+      owner: 'ЧЕЛОВЕК'
+      col: 6
+      row: 0
+      summary: 'Ручное подтверждение OpenSpec change перед сборкой: согласовать, вернуть на доработку или отклонить.'
+      input: 'openspec/changes/<change>/'
+      output: 'решение человека'
+
+  - id: build
+    handler: openspec_build
+    tools: [agent, openspec, workspace]
+    params:
+      skills: [openspec-apply-change, openspec]
+      prompt: |
+        Реализуй OpenSpec change "{{change_name}}" строго по его tasks.md.
+        Используй OpenSpec CLI и workflow apply-change: прочитай instructions apply,
+        выполни все задачи, отмечай выполненные пункты в tasks.md, запускай нужные проверки.
+        Предыдущая ошибка проверок (если есть):
+        {{last_failure}}
+
+        Комментарий на доработку:
+        {{build_feedback}}
+
+        Не выходи за рамки change и не меняй чужие файлы без необходимости.
+        В финальном ответе перечисли реализованное и результаты проверок.
+    ui:
+      kind: stage
+      code: '05'
+      title: 'СБОРКА'
+      en: 'OPENSPEC APPLY'
+      owner: 'АГЕНТ'
+      col: 7
+      row: 0
+      duration: 2400
+      summary: 'Агент реализует задачи OpenSpec change, отмечает tasks.md и передаёт результат на ревью и тесты.'
+      input: 'openspec/changes/<change>/tasks.md'
+      output: 'реализация + tasks.md'
+
+  - id: review
+    handler: checks
+    tools: [shell]
+    params:
+      output_key: review_output
+      checks:
+        - 'openspec validate {{change_name}} --json'
+    ui:
+      kind: stage
+      code: '06'
+      title: 'РЕВЬЮ'
+      en: 'REVIEW'
+      owner: 'АГЕНТ'
+      col: 8
+      row: -1
+      duration: 1200
+      summary: 'Проверка OpenSpec change и его артефактов валидатором OpenSpec. Работает параллельно с тестами.'
+      input: 'git diff + OpenSpec change'
+      output: 'openspec validate'
+
+  - id: test
+    handler: checks
+    tools: [shell]
+    params:
+      output_key: test_output
+      command: '{{test_command}}'
+    ui:
+      kind: stage
+      code: '07'
+      title: 'ТЕСТЫ'
+      en: 'TEST'
+      owner: 'АГЕНТ'
+      col: 8
+      row: 1
+      duration: 1200
+      summary: 'Запуск настроенной команды тестов в workspace. Провал возвращает конвейер на сборку с выводом ошибки.'
+      input: 'test_command'
+      output: 'exit code + output'
+
+  - id: summary
+    handler: summary
+    tools: [agent, workspace]
+    params:
+      prompt: |
+        Сформируй короткий summary реализованного функционала для OpenSpec change "{{change_name}}".
+        Опиши только реально реализованное: что добавлено/изменено, ключевые файлы, результаты проверок.
+        Никаких выдумок и лишних разделов. Верни только компактный markdown (до 20 строк).
+        PRD:
+        {{prd}}
+    ui:
+      kind: stage
+      code: '08'
+      title: 'ИТОГ'
+      en: 'SUMMARY'
+      owner: 'АГЕНТ'
+      col: 9
+      row: 0
+      duration: 1500
+      summary: 'Join-узел веток review и test. При успехе формирует короткий summary-файл реализованного функционала, при провале возвращает на сборку.'
+      input: 'review + test'
+      output: 'summaries/<change>.md'
+
+  - id: gate-release
+    handler: approval_gate
+    tools: [workspace]
+    params:
+      feedback_key: build_feedback
+      reject_sets_rejected: true
+      popup:
+        type: release
+        kicker: 'H4 · СБОРКА ЗАВЕРШЕНА'
+        title: 'Подтверждаете sync и archive?'
+        description: 'Подтверждаете ли вы sync и archive реализованного OpenSpec change? Согласование обновит основные specs и перенесёт change в архив.'
+        chips: ['review pass', 'test pass', 'summary готов', 'OpenSpec sync + archive']
+        documents:
+          - label: 'SUMMARY'
+            path: '{{summary_path}}'
+            text: '{{summary_text}}'
+        input:
+          label: 'КОММЕНТАРИЙ (ДЛЯ ДОРАБОТКИ)'
+          placeholder: 'Что доработать перед архивацией…'
+          required: false
+        actions:
+          - { id: approve, label: 'ДА, SYNC + ARCHIVE', style: primary, key: 'A' }
+          - { id: rework, label: 'НА ДОРАБОТКУ', style: outline, key: 'R' }
+          - { id: reject, label: 'ОТКЛОНИТЬ', style: danger, key: 'X' }
+    ui:
+      kind: hitl
+      code: 'H4'
+      title: 'SYNC + ARCHIVE'
+      en: 'HITL · RELEASE'
+      owner: 'ЧЕЛОВЕК'
+      col: 10
+      row: 0
+      summary: 'Финальный вопрос: подтверждает ли человек sync и archive реализованного OpenSpec change. Показывает summary и ждёт решения.'
+      input: 'summaries/<change>.md'
+      output: 'решение человека'
+
+  - id: archive
+    handler: openspec_archive
+    tools: [openspec]
+    params: {}
+    ui:
+      kind: stage
+      code: '09'
+      title: 'АРХИВ'
+      en: 'SYNC + ARCHIVE'
+      owner: 'АГЕНТ'
+      col: 11
+      row: 0
+      duration: 1500
+      summary: 'OpenSpec validate, sync delta specs в основные specs и archive change. Завершает SDLC-цикл.'
+      input: 'подтверждённый change'
+      output: 'openspec/specs/* + archive/*'
+
+edges:
+  - { id: intake-grill, from: intake, to: grill, kind: flow }
+  - { id: grill-gate, from: grill, to: gate-grill, kind: flow }
+  - { id: gate-grill-more, from: gate-grill, to: grill, kind: rework, when: more, label: 'ещё вопросы' }
+  - { id: gate-grill-done, from: gate-grill, to: spec, kind: flow, when: done, label: 'к PRD' }
+  - { id: spec-gate, from: spec, to: gate-prd, kind: flow }
+  - { id: gate-prd-approve, from: gate-prd, to: design, kind: flow, when: approve, label: 'PRD принят' }
+  - { id: gate-prd-rework, from: gate-prd, to: spec, kind: rework, when: rework, label: 'доработка', route: { type: ortho, from: top, to: top, y: 230 } }
+  - { id: gate-prd-reject, from: gate-prd, to: null, kind: abort, when: reject, label: 'отклонить' }
+  - { id: design-gate, from: design, to: gate-change, kind: flow }
+  - { id: gate-change-approve, from: gate-change, to: build, kind: flow, when: approve, label: 'changes приняты' }
+  - { id: gate-change-rework, from: gate-change, to: design, kind: rework, when: rework, label: 'доработка', route: { type: ortho, from: top, to: top, y: 230 } }
+  - { id: gate-change-reject, from: gate-change, to: null, kind: abort, when: reject, label: 'отклонить' }
+  - { id: build-review, from: build, to: review, kind: flow }
+  - { id: build-test, from: build, to: test, kind: flow }
+  - { id: review-summary, from: review, to: summary, kind: flow }
+  - { id: test-summary, from: test, to: summary, kind: flow }
+  - { id: summary-pass, from: summary, to: gate-release, kind: flow, when: pass, label: 'проверки pass' }
+  - { id: summary-fail, from: summary, to: build, kind: rework, when: fail, label: 'провал · доработка', route: { type: ortho, from: bottom, to: bottom, y: 790 } }
+  - { id: gate-release-approve, from: gate-release, to: archive, kind: flow, when: approve, label: 'sync + archive' }
+  - { id: gate-release-rework, from: gate-release, to: build, kind: rework, when: rework, label: 'доработка', route: { type: ortho, from: top, to: top, y: 130 } }
+  - { id: gate-release-reject, from: gate-release, to: null, kind: abort, when: reject, label: 'отклонить' }

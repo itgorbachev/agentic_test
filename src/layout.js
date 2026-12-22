@@ -1,5 +1,5 @@
 // Геометрия графа: координаты узлов, SVG-пути рёбер, позиции подписей и стрелок.
-// Никаких ручных координат в разметке — всё выводится из pipeline.layout и описаний route.
+// Всё выводится из pipeline.layout и описаний route.
 
 const HALF = { stage: 34, hitl: 36, terminal: 16 };
 const CORNER = 14;
@@ -19,6 +19,18 @@ function anchor(n, side) {
   }
 }
 
+function arrowGeo(tip, dir) {
+  const len = Math.hypot(dir.x, dir.y) || 1;
+  const u = { x: dir.x / len, y: dir.y / len };
+  const n = { x: -u.y, y: u.x };
+  const size = 8;
+  const half = 3.8;
+  const base = { x: tip.x - u.x * size, y: tip.y - u.y * size };
+  const l = { x: base.x + n.x * half, y: base.y + n.y * half };
+  const r = { x: base.x - n.x * half, y: base.y - n.y * half };
+  return `${tip.x.toFixed(1)},${tip.y.toFixed(1)} ${l.x.toFixed(1)},${l.y.toFixed(1)} ${r.x.toFixed(1)},${r.y.toFixed(1)}`;
+}
+
 function curveGeo(a, b) {
   const p0 = anchor(a, 'right');
   const p3 = anchor(b, 'left');
@@ -35,7 +47,9 @@ function curveGeo(a, b) {
 }
 
 function roundedPolyline(points) {
-  const pts = points.filter((p, i) => i === 0 || Math.abs(p.x - points[i - 1].x) + Math.abs(p.y - points[i - 1].y) > 0.5);
+  const pts = points.filter(
+    (p, i) => i === 0 || Math.abs(p.x - points[i - 1].x) + Math.abs(p.y - points[i - 1].y) > 0.5,
+  );
   let d = `M ${pts[0].x} ${pts[0].y}`;
   for (let i = 1; i < pts.length - 1; i++) {
     const prev = pts[i - 1];
@@ -61,19 +75,12 @@ function orthoGeo(a, b, route) {
   const points = [start];
   if (route.from === 'top' || route.from === 'bottom') {
     points.push({ x: start.x, y: route.y });
-    if (route.to === 'top' || route.to === 'bottom') {
-      points.push({ x: end.x, y: route.y });
-      points.push(end);
-    } else {
-      points.push({ x: end.x, y: route.y });
-      points.push(end);
-    }
+    points.push({ x: end.x, y: route.y });
+    points.push(end);
   } else {
     throw new Error(`unsupported ortho route: ${route.from} → ${route.to}`);
   }
   const { d, pts } = roundedPolyline(points);
-
-  // Подпись — на середине самого длинного горизонтального сегмента.
   let best = null;
   for (let i = 1; i < pts.length; i++) {
     const p = pts[i - 1];
@@ -87,18 +94,6 @@ function orthoGeo(a, b, route) {
   const before = pts[pts.length - 2];
   const arrow = arrowGeo(end, { x: end.x - before.x, y: end.y - before.y });
   return { d, labelPos, arrow };
-}
-
-function arrowGeo(tip, dir) {
-  const len = Math.hypot(dir.x, dir.y) || 1;
-  const u = { x: dir.x / len, y: dir.y / len };
-  const n = { x: -u.y, y: u.x };
-  const size = 8;
-  const half = 3.8;
-  const base = { x: tip.x - u.x * size, y: tip.y - u.y * size };
-  const l = { x: base.x + n.x * half, y: base.y + n.y * half };
-  const r = { x: base.x - n.x * half, y: base.y - n.y * half };
-  return `${tip.x.toFixed(1)},${tip.y.toFixed(1)} ${l.x.toFixed(1)},${l.y.toFixed(1)} ${r.x.toFixed(1)},${r.y.toFixed(1)}`;
 }
 
 export function buildLayout(pipeline) {
@@ -115,9 +110,10 @@ export function buildLayout(pipeline) {
 
   const edges = [];
   for (const e of pipeline.edges) {
-    if (!e.to) continue; // решение без перехода (отклонить) не рисуется как ребро
+    if (!e.to) continue;
     const a = nodes[e.from];
     const b = nodes[e.to];
+    if (!a || !b) continue;
     const geo = e.route?.type === 'ortho' ? orthoGeo(a, b, e.route) : curveGeo(a, b);
     edges.push({
       id: e.id,
