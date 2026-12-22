@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SDLC//GRAPH — демо-конвейер с HITL</title>
+    <meta
+      name="description"
+      content="Интерактивный граф SDLC-конвейера: агентные этапы, параллельные ветки, циклы доработки и решения человека (HITL)."
+    />
+    <meta name="theme-color" content="#060607" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23060607'/%3E%3Crect x='3.5' y='3.5' width='9' height='9' fill='%23f3f3f1'/%3E%3C/svg%3E" />
+    <link rel="preload" href="./assets/fonts/golos-text-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./assets/fonts/golos-text-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="bg" aria-hidden="true"></div>
+    <div class="frame" aria-hidden="true">
+      <span class="corner tl"></span>
+      <span class="corner tr"></span>
+      <span class="corner bl"></span>
+      <span class="corner br"></span>
+    </div>
+
+    <header class="hud hud-tl">
+      <div class="brand">
+        <svg class="brand-mark" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="0.5" y="0.5" width="15" height="15" fill="none" stroke="currentColor" />
+          <rect x="4.5" y="4.5" width="7" height="7" fill="currentColor" />
+        </svg>
+        <span class="brand-name">SDLC//GRAPH</span>
+      </div>
+      <p class="brand-sub">ДЕМО-КОНВЕЙЕР · HUMAN-IN-THE-LOOP</p>
+    </header>
+
+    <div class="hud hud-tr" role="status" aria-live="polite">
+      <div class="status" id="status" data-status="idle">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="statusText">ОЖИДАНИЕ ЗАПУСКА</span>
+      </div>
+      <div class="status-meta" id="statusMeta">ЦИКЛ 01 · ИТЕРАЦИЯ 00 · 00:00.0</div>
+    </div>
+
+    <main class="stage" aria-label="Граф SDLC-конвейера">
+      <div class="graph-wrap" id="graphWrap">
+        <svg
+          id="graph"
+          viewBox="0 0 1640 900"
+          preserveAspectRatio="xMidYMid meet"
+          role="group"
+          aria-label="Интерактивный граф конвейера. Клик по узлу открывает детали этапа."
+        ></svg>
+      </div>
+    </main>
+
+    <section class="hud hud-bl" aria-label="Лента событий и легенда">
+      <ol class="ticker" id="ticker"></ol>
+      <ul class="legend">
+        <li>
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" /></svg>
+          ЭТАП · АГЕНТ
+        </li>
+        <li>
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" /></svg>
+          HITL · ЧЕЛОВЕК
+        </li>
+        <li>
+          <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true"><path d="M1 7h16" stroke="currentColor" stroke-dasharray="2 3" /></svg>
+          ДОРАБОТКА
+        </li>
+        <li>
+          <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true"><path d="M1 7h16" stroke="currentColor" stroke-dasharray="1 3" /></svg>
+          СЛЕДУЮЩИЙ ЦИКЛ
+        </li>
+      </ul>
+    </section>
+
+    <section class="hud hud-br" aria-label="Управление">
+      <p class="hint">SPACE — запуск · A / R / X — решения · клик по узлу — детали</p>
+      <div class="controls">
+        <button id="resetBtn" class="btn btn-ghost" type="button" title="Сбросить конвейер" aria-label="Сбросить конвейер">
+          <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+            <path d="M11 6.5a4.5 4.5 0 1 1-1.35-3.2" fill="none" stroke="currentColor" stroke-width="1.2" />
+            <path d="M10.4 1v2.8H7.6" fill="none" stroke="currentColor" stroke-width="1.2" />
+          </svg>
+        </button>
+        <button id="runBtn" class="btn btn-primary" type="button">
+          <svg width="8" height="10" viewBox="0 0 8 10" aria-hidden="true"><path d="M0 0l8 5-8 5z" fill="currentColor" /></svg>
+          <span id="runLabel">ЗАПУСТИТЬ</span>
+        </button>
+      </div>
+    </section>
+
+    <aside class="inspector" id="inspector" hidden aria-label="Детали узла"></aside>
+    <section class="dock" id="dock" hidden aria-live="assertive"></section>
+    <div class="sr-only" id="announcer" aria-live="polite"></div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

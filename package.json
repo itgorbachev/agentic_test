@@ -1,0 +1,11 @@
+{
+  "name": "sdlc-graph",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Демо SDLC-конвейера: интерактивный граф пайплайна с HITL-гейтами",
+  "scripts": {
+    "start": "node scripts/serve.mjs 8080",
+    "test": "node --test tests/"
+  }
+}
