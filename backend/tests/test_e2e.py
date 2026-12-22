@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from sdlc.application.handlers import SkillLibrary, default_registry
 from sdlc.application.run_manager import RunManager
 from sdlc.application.service import RunService
 from sdlc.domain.models import AgentResult, ShellResult
+from sdlc.infrastructure.git_repo import GitCli
 from sdlc.infrastructure.shell import LocalShell
 from sdlc.infrastructure.trace import JsonlTraceSink
 from sdlc.infrastructure.workspace import FileSystemWorkspace
@@ -98,6 +100,22 @@ class FlakyShell:
         return await self.real.run(command, cwd, timeout=timeout)
 
 
+def init_git_workspace(tmp_path: Path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(workspace_dir)], check=True)
+    subprocess.run(["git", "-C", str(workspace_dir), "remote", "add", "origin", str(remote)], check=True)
+    subprocess.run(["git", "-C", str(workspace_dir), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(workspace_dir), "config", "user.email", "test@example.com"], check=True)
+    return workspace_dir, remote
+
+
+def git_remote(remote: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", f"--git-dir={remote}", *args], capture_output=True, text=True)
+
+
 def build_service(tmp_path: Path, monkeypatch, fail_first: int = 1):
     bin_dir = ROOT / "node_modules" / ".bin"
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
@@ -105,8 +123,7 @@ def build_service(tmp_path: Path, monkeypatch, fail_first: int = 1):
         ROOT / "config" / "pipeline.yaml",
         env={"SDLC_TEST_COMMAND": "test -f implemented.txt"},
     )
-    workspace_dir = tmp_path / "workspace"
-    workspace_dir.mkdir()
+    workspace_dir, remote = init_git_workspace(tmp_path)
     workspace = FileSystemWorkspace(workspace_dir)
     agent = FakeAgent(workspace_dir)
     shell = FlakyShell(fail_first=fail_first)
@@ -117,6 +134,7 @@ def build_service(tmp_path: Path, monkeypatch, fail_first: int = 1):
         "shell": shell,
         "openspec": __import__("sdlc.infrastructure.openspec_cli", fromlist=["OpenSpecCli"]).OpenSpecCli(workspace_dir),
         "workspace": workspace,
+        "git": GitCli(workspace_dir, branch="main"),
     }
     graph = build_graph(
         config,
@@ -128,7 +146,7 @@ def build_service(tmp_path: Path, monkeypatch, fail_first: int = 1):
         workspace_root=str(workspace_dir),
     )
     service = RunService(config, graph, manager)
-    return service, workspace, agent, shell, trace_dir
+    return service, workspace, agent, shell, trace_dir, remote
 
 
 async def submit(service, run_id, payload):
@@ -143,7 +161,7 @@ async def start_and_wait(service):
 
 
 async def test_full_e2e_pipeline_with_rework_and_openspec_archive(tmp_path, monkeypatch):
-    service, workspace, agent, shell, trace_dir = build_service(tmp_path, monkeypatch, fail_first=1)
+    service, workspace, agent, shell, trace_dir, remote = build_service(tmp_path, monkeypatch, fail_first=1)
 
     snap = await start_and_wait(service)
     run_id = snap["id"]
@@ -195,7 +213,20 @@ async def test_full_e2e_pipeline_with_rework_and_openspec_archive(tmp_path, monk
     snap = await submit(service, run_id, {"action": "approve", "text": ""})
     assert snap["status"] == "done"
     assert snap["nodes"]["archive"]["status"] == "done"
+    assert snap["nodes"]["publish"]["status"] == "done"
     assert snap["waiting"] is None
+
+    publish_event = next(e for e in snap["events"] if e["kind"] == "publish")
+    assert "Опубликовано в GitHub: main @" in publish_event["text"]
+    remote_head = git_remote(remote, "rev-parse", "refs/heads/main")
+    assert remote_head.returncode == 0
+    commit_message = git_remote(remote, "log", "-1", "--pretty=%s", "main").stdout.strip()
+    assert commit_message == "sdlc: sdlc-demo"
+    committed_files = set(git_remote(remote, "ls-tree", "-r", "--name-only", "main").stdout.splitlines())
+    assert "summaries/sdlc-demo.md" in committed_files
+    assert "docs/prd/sdlc-demo.md" in committed_files
+    assert "openspec/specs/sdlc-demo/spec.md" in committed_files
+    assert any(f.startswith("openspec/changes/archive/") and f.endswith("proposal.md") for f in committed_files)
 
     specs = workspace.read_text("openspec/specs/sdlc-demo/spec.md")
     assert "Requirement: Greeting" in specs
@@ -228,7 +259,7 @@ async def test_full_e2e_pipeline_with_rework_and_openspec_archive(tmp_path, monk
 
 
 async def test_prd_and_changes_rework_then_final_reject(tmp_path, monkeypatch):
-    service, workspace, agent, shell, _ = build_service(tmp_path, monkeypatch, fail_first=0)
+    service, workspace, agent, shell, _, remote = build_service(tmp_path, monkeypatch, fail_first=0)
 
     snap = await start_and_wait(service)
     run_id = snap["id"]
@@ -261,6 +292,8 @@ async def test_prd_and_changes_rework_then_final_reject(tmp_path, monkeypatch):
     snap = await submit(service, run_id, {"action": "reject", "text": "не выпускаем"})
     assert snap["status"] == "rejected"
     assert snap["nodes"]["gate-release"]["decision"] == "reject"
+    assert snap["nodes"]["publish"]["status"] == "idle"
+    assert git_remote(remote, "show-ref").returncode != 0
     assert not (workspace.root / "openspec" / "changes" / "archive").exists() or not list(
         (workspace.root / "openspec" / "changes" / "archive").glob("*-sdlc-demo")
     )

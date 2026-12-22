@@ -6,6 +6,7 @@ from typing import Any
 
 from langgraph.checkpoint.memory import MemorySaver
 
+from sdlc.infrastructure.git_repo import GitCli, ensure_git_repo
 from sdlc.infrastructure.opencode import OpenCodeAgent
 from sdlc.infrastructure.openspec_cli import OpenSpecCli
 from sdlc.infrastructure.shell import LocalShell
@@ -29,13 +30,15 @@ def build_tools(config: PipelineConfig, workspace: FileSystemWorkspace) -> dict[
         if definition.kind == "agent":
             if definition.provider not in ("opencode", ""):
                 raise ValueError(f"unsupported agent provider: {definition.provider}")
-            tools[alias] = OpenCodeAgent()
+            tools[alias] = OpenCodeAgent(model=config.runtime.agent_model or None)
         elif definition.kind == "shell":
             tools[alias] = LocalShell()
         elif definition.kind == "openspec":
             tools[alias] = OpenSpecCli(workspace.root)
         elif definition.kind == "workspace":
             tools[alias] = workspace
+        elif definition.kind == "git":
+            tools[alias] = GitCli(workspace.root, branch=config.runtime.git_branch)
         else:
             raise ValueError(f"unsupported tool kind for {alias!r}: {definition.kind}")
     return tools
@@ -52,6 +55,8 @@ def create_service(
     cfg_path = Path(config_path or os.environ.get("SDLC_PIPELINE_CONFIG") or root / "config" / "pipeline.yaml")
     workspace_path = Path(workspace or os.environ.get("SDLC_WORKSPACE") or os.getcwd())
     config = load_pipeline_config(cfg_path)
+    if config.runtime.github_repo and not (workspace_path / ".git").exists():
+        ensure_git_repo(config.runtime.github_repo, workspace_path)
 
     workspace_tool = FileSystemWorkspace(workspace_path)
     tools = build_tools(config, workspace_tool)

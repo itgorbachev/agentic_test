@@ -14,10 +14,19 @@ class AgentError(RuntimeError):
     pass
 
 
+def build_opencode_command(binary: str, prompt: str, model: str | None = None) -> list[str]:
+    cmd = [binary, "run", "--standalone", "--format", "json", "--auto"]
+    if model:
+        cmd.extend(["--model", model])
+    cmd.append(prompt)
+    return cmd
+
+
 class OpenCodeAgent:
-    def __init__(self, binary: str | None = None, timeout: float = 600.0):
+    def __init__(self, binary: str | None = None, timeout: float = 600.0, model: str | None = None):
         self.binary = binary or self._find_binary()
         self.timeout = timeout
+        self.model = model or os.environ.get("SDLC_AGENT_MODEL") or None
 
     def _find_binary(self) -> str:
         env_bin = os.environ.get("OPENCODE_BIN")
@@ -33,7 +42,7 @@ class OpenCodeAgent:
 
     async def run(self, request: AgentRequest) -> AgentResult:
         limit = request.timeout_s or self.timeout
-        cmd = [self.binary, "run", "--standalone", "--format", "json", "--auto", request.prompt]
+        cmd = build_opencode_command(self.binary, request.prompt, self.model)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=request.cwd,

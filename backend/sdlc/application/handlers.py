@@ -520,6 +520,27 @@ async def summary(ctx: StepContext) -> StepResult:
     )
 
 
+async def git_publish(ctx: StepContext) -> StepResult:
+    git = ctx.by_kind("git")
+    change_name = str(ctx.data.get("change_name") or "").strip()
+    _require(bool(change_name), "change_name is missing for publish")
+    message_template = str(ctx.node.params.get("message") or "sdlc: {{change_name}}")
+    message = _render_text(message_template, _env(ctx, {"change_name": change_name})).strip()
+    result = await git.publish(change_name, message)
+    branch = str(result.get("branch") or "")
+    commit = str(result.get("commit") or "")
+    ctx.emit("publish", f"Опубликовано в GitHub: {branch} @ {commit[:12]}")
+    return StepResult(
+        data={
+            "git_commit": commit,
+            "git_branch": branch,
+            "git_remote": result.get("remote", ""),
+            "git_message": result.get("message", message),
+        },
+        outcome="pass",
+    )
+
+
 async def openspec_archive(ctx: StepContext) -> StepResult:
     openspec = ctx.by_kind("openspec")
     change_name = str(ctx.data.get("change_name") or "").strip()
@@ -553,4 +574,5 @@ def default_registry() -> StepRegistry:
     registry.register("checks", checks)
     registry.register("summary", summary)
     registry.register("openspec_archive", openspec_archive)
+    registry.register("git_publish", git_publish)
     return registry

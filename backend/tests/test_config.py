@@ -37,10 +37,37 @@ def test_parse_and_validate_config():
     assert config.runtime.test_command == "echo ok"
 
 
-def test_env_override_test_command():
-    config = parse_pipeline_config(minimal_data(), env={"SDLC_TEST_COMMAND": "pytest -q", "SDLC_MAX_GRILL_ROUNDS": "5"})
+def test_env_override_test_command_and_github_live_settings():
+    config = parse_pipeline_config(
+        minimal_data(),
+        env={
+            "SDLC_TEST_COMMAND": "pytest -q",
+            "SDLC_MAX_GRILL_ROUNDS": "5",
+            "SDLC_GITHUB_REPO": "https://github.com/itgorbachev/ai-sdlc.git",
+            "SDLC_GIT_BRANCH": "develop",
+            "SDLC_AGENT_MODEL": "opencode-go/test-model",
+        },
+    )
     assert config.runtime.test_command == "pytest -q"
     assert config.runtime.max_grill_rounds == 5
+    assert config.runtime.github_repo == "https://github.com/itgorbachev/ai-sdlc.git"
+    assert config.runtime.git_branch == "develop"
+    assert config.runtime.agent_model == "opencode-go/test-model"
+
+
+def test_actual_config_targets_ai_sdlc_and_has_publish_node():
+    root = Path(__file__).resolve().parents[2]
+    config = load_pipeline_config(root / "config" / "pipeline.yaml")
+    from sdlc.application.handlers import default_registry
+
+    validate_pipeline(config, default_registry(), {k: object() for k in config.tools})
+    assert config.runtime.github_repo == "https://github.com/itgorbachev/ai-sdlc.git"
+    assert config.runtime.git_branch == "main"
+    assert config.runtime.agent_model
+    publish = config.get_node("publish")
+    assert publish.handler == "git_publish"
+    assert "git" in publish.tools
+    assert any(e.from_ == "archive" and e.to == "publish" for e in config.edges)
 
 
 def test_validate_rejects_unknown_handler_tool_and_edge_target():

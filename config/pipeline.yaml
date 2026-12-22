@@ -7,7 +7,7 @@ meta:
   tagline: 'LANGGRAPH · OPENSPEC · HUMAN-IN-THE-LOOP'
 
 layout:
-  width: 1880
+  width: 2040
   height: 900
   center_y: 450
   margin_x: 104
@@ -18,12 +18,16 @@ runtime:
   max_grill_rounds: 3
   test_command: 'python -m pytest'
   agent_timeout: 600
+  github_repo: 'https://github.com/itgorbachev/ai-sdlc.git'
+  git_branch: 'main'
+  agent_model: 'opencode-go/deepseek-v4.1-flash-fast'
 
 tools:
   agent: { kind: agent, provider: opencode }
   shell: { kind: shell, provider: local }
   openspec: { kind: openspec, provider: cli }
   workspace: { kind: workspace, provider: filesystem }
+  git: { kind: git, provider: cli }
 
 nodes:
   - id: intake
@@ -403,6 +407,24 @@ nodes:
       input: 'подтверждённый change'
       output: 'openspec/specs/* + archive/*'
 
+  - id: publish
+    handler: git_publish
+    tools: [git]
+    params:
+      message: 'sdlc: {{change_name}}'
+    ui:
+      kind: stage
+      code: '10'
+      title: 'GITHUB'
+      en: 'PUBLISH'
+      owner: 'АГЕНТ'
+      col: 12
+      row: 0
+      duration: 1500
+      summary: 'Коммит и push результата в целевую GitHub-репозиторию: change, specs, summary и код.'
+      input: 'git diff + archive'
+      output: 'git push origin'
+
 edges:
   - { id: intake-grill, from: intake, to: grill, kind: flow }
   - { id: grill-gate, from: grill, to: gate-grill, kind: flow }
@@ -425,3 +447,4 @@ edges:
   - { id: gate-release-approve, from: gate-release, to: archive, kind: flow, when: approve, label: 'sync + archive' }
   - { id: gate-release-rework, from: gate-release, to: build, kind: rework, when: rework, label: 'доработка', route: { type: ortho, from: top, to: top, y: 130 } }
   - { id: gate-release-reject, from: gate-release, to: null, kind: abort, when: reject, label: 'отклонить' }
+  - { id: archive-publish, from: archive, to: publish, kind: flow }

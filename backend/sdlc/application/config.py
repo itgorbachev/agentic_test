@@ -43,6 +43,9 @@ class RuntimeConfig(BaseModel):
     max_grill_rounds: int = 3
     test_command: str = "npm test"
     agent_timeout: float = 600
+    github_repo: str = ""
+    git_branch: str = "main"
+    agent_model: str = ""
 
 
 class LayoutConfig(BaseModel):
@@ -92,6 +95,13 @@ def _apply_env(config: PipelineConfig, env: dict[str, str]) -> PipelineConfig:
             config.runtime.max_grill_rounds = int(env["SDLC_MAX_GRILL_ROUNDS"])
         except ValueError as exc:
             raise ConfigError("SDLC_MAX_GRILL_ROUNDS must be an integer") from exc
+    for env_key, field in (
+        ("SDLC_GITHUB_REPO", "github_repo"),
+        ("SDLC_GIT_BRANCH", "git_branch"),
+        ("SDLC_AGENT_MODEL", "agent_model"),
+    ):
+        if env_key in env and env[env_key].strip():
+            setattr(config.runtime, field, env[env_key].strip())
     return config
 
 
